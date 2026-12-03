@@ -27,6 +27,10 @@ export interface RecordField {
   extraction_method: 'rules' | 'layoutlm' | 'manual' | 'none';
   source: { page: number; bbox: BoundingBox | null };
   warnings: string[];
+  // Region classification from the handwriting detector (heuristic, uncalibrated).
+  content_type: 'printed' | 'handwritten' | 'mixed' | 'uncertain' | null;
+  handwriting_score: number | null;
+  requires_transcription: boolean;
   // UI conveniences
   key: string;
   label: string;
@@ -90,6 +94,28 @@ export interface LandRecord {
   validation: ValidationSummary;
   stages: StageView[];
   warnings: string[];
+  handwriting: HandwritingSummary;
+}
+
+export interface HandwritingSummary {
+  detected: boolean;
+  stageStatus: StageView['status'] | null;
+  method: string | null;
+  calibrated: boolean;
+  threshold: number | null;
+  notice: string | null;
+  pagesWithHandwriting: number[];
+  mixedPages: number[];
+  handwrittenLines: number;
+  printedLines: number;
+  fieldsRequiringTranscription: string[];
+  pages: {
+    pageNumber: number | null;
+    contentType: string | null;
+    handwritingScore: number | null;
+    lineCount: number | null;
+    handwrittenLines: number | null;
+  }[];
 }
 
 export interface DocumentStatusResponse {

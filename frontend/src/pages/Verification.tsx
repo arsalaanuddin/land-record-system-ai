@@ -109,6 +109,29 @@ export function VerificationStudio() {
         </div>
       )}
 
+      {record.handwriting?.detected && (
+        <div style={{ marginBottom: '1.5rem', padding: '1rem', background: 'rgba(245,158,11,0.12)', border: '1px solid rgba(245,158,11,0.35)', color: 'var(--warning-color)', borderRadius: 'var(--radius-md)', fontSize: '0.85rem' }}>
+          <strong style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', marginBottom: '0.35rem' }}>
+            <AlertTriangle size={16} /> Handwritten regions detected
+          </strong>
+          Pages{' '}
+          {[...record.handwriting.pagesWithHandwriting, ...record.handwriting.mixedPages]
+            .filter((page, index, all) => all.indexOf(page) === index)
+            .join(', ') || '—'}
+          {record.handwriting.mixedPages.length > 0
+            ? ` (mixed print/handwriting on page(s) ${record.handwriting.mixedPages.join(', ')})`
+            : ''}
+          {record.handwriting.handwrittenLines > 0
+            ? ` · ${record.handwriting.handwrittenLines} OCR line(s) flagged as handwritten.`
+            : ''}
+          {' '}Flagged entries are left blank for human transcription, never filled from the printed-text OCR.
+          <div style={{ marginTop: '0.35rem', opacity: 0.9 }}>
+            Detection method: {record.handwriting.method ?? 'not run'} · threshold {record.handwriting.threshold ?? '—'} ·{' '}
+            {record.handwriting.calibrated ? 'calibrated model' : 'geometric heuristic, not calibrated or validated'}
+          </div>
+        </div>
+      )}
+
       {/* Top Summary Banner */}
       <div className="card" style={{ marginBottom: '1.5rem', display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '1rem', background: 'var(--bg-main)' }}>
         <div>
@@ -145,6 +168,11 @@ export function VerificationStudio() {
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.35rem' }}>
                   <span style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-muted)' }}>
                     {field.label} <span className="badge badge-secondary" style={{ fontSize: '0.65rem' }}>{field.category}</span>
+                    {field.requires_transcription && (
+                      <span className="badge badge-warning" style={{ fontSize: '0.65rem', marginLeft: '0.35rem' }}>
+                        handwritten · needs transcription
+                      </span>
+                    )}
                   </span>
                   <span style={{ fontSize: '0.75rem', fontWeight: 600, color: (field.confidence ?? 0) > 85 ? 'var(--success-color)' : 'var(--warning-color)' }}>
                     {field.confidence === null ? 'no OCR confidence' : `${field.confidence}% OCR`}

@@ -10,7 +10,14 @@ from __future__ import annotations
 
 from typing import Optional
 
-from ..schemas.common import ExtractionMethod, FieldValue, OcrLine, SourceRef
+from ..schemas.common import (
+    ContentType,
+    ExtractionMethod,
+    FieldValue,
+    OcrLine,
+    SourceRef,
+    ValidationStatus,
+)
 from .telangana_fields import FieldRule, StateConfig
 
 RULES_METHOD_NOTE = "extraction_confidence is rule-match strength, not a model probability"
@@ -50,17 +57,29 @@ class RuleBasedFieldExtractor:
         warning: Optional[str] = None,
     ) -> FieldValue:
         warnings = [RULES_METHOD_NOTE] + ([warning] if warning else [])
+        # A handwriting-flagged region is never accepted as a machine-read value:
+        # the printed recogniser's output for handwriting is unreliable, so the
+        # text is kept as evidence and the value stays null for human
+        # transcription.
+        handwritten = line.content_type == ContentType.HANDWRITTEN
+        if handwritten:
+            warnings += ["handwritten_region", "requires_human_transcription"]
         return FieldValue(
             field=rule.name,
             label=rule.ui_label,
-            value=value,
+            value=None if handwritten else value,
             original_text=original_text or line.text,
             value_type=rule.value_type,
             ocr_confidence=line.confidence,
             extraction_confidence=score,
             extraction_method=ExtractionMethod.RULES,
+            validation_status=(
+                ValidationStatus.UNREADABLE if handwritten else ValidationStatus.NOT_CHECKED
+            ),
             source=SourceRef(page=line.page, bbox=line.bbox),
             warnings=warnings,
+            content_type=line.content_type,
+            handwriting_score=line.handwriting_score,
         )
 
     def _match_inline(

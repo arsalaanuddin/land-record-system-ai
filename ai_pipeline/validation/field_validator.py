@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field as dc_field
 
-from ..schemas.common import FieldValue, ValidationStatus
+from ..schemas.common import ContentType, FieldValue, ValidationStatus
 from ..schemas.document import utcnow_iso
 from ..extraction.telangana_fields import StateConfig
 
@@ -54,11 +54,25 @@ class FieldValidator:
                 if existing is None:
                     ordered.append(missing)
                     fields[name] = missing
-                else:
+                elif existing.validation_status != ValidationStatus.UNREADABLE:
+                    # Never downgrade a handwritten/unreadable entry to "missing":
+                    # the page contains it, the machine just cannot read it.
                     existing.validation_status = ValidationStatus.MISSING
                 errors.append(f"Required field missing: {label}")
 
-        # 2. Format validation for present fields.
+        # 2. Handwriting-flagged entries need a human transcription, not a check.
+        for field_value in fields.values():
+            if "requires_human_transcription" not in field_value.warnings:
+                continue
+            field_value.validation_status = ValidationStatus.UNREADABLE
+            field_value.content_type = field_value.content_type or ContentType.HANDWRITTEN
+            note = (
+                f"{field_value.label or field_value.field}: handwritten entry needs human transcription"
+            )
+            if note not in warnings:
+                warnings.append(note)
+
+        # 3. Format validation for present fields.
         for field_value in fields.values():
             if not field_value.is_present:
                 continue
@@ -85,7 +99,7 @@ class FieldValidator:
                 )
             field_value.validation_status = status
 
-        # 3. Reportable business rules (no fabricated outcomes).
+        # 4. Reportable business rules (no fabricated outcomes).
         business_rules.append(
             {
                 "ruleId": "BR-01",

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { Server, Settings, FileSearch, CheckCircle2, ShieldCheck, Layers, AlertTriangle } from 'lucide-react';
+import { Server, Settings, FileSearch, CheckCircle2, ShieldCheck, Layers, AlertTriangle, PenLine } from 'lucide-react';
 import { api, DocumentStatusResponse, StageView } from '../services/api';
 import './Processing.css';
 
@@ -19,6 +19,11 @@ const STAGE_META: Record<string, { label: string; desc: string; icon: React.Reac
     label: 'Printed-text OCR',
     desc: 'PaddleOCR recognition of printed Telugu / English text',
     icon: <FileSearch size={22} />,
+  },
+  handwriting_detection: {
+    label: 'Handwriting detection',
+    desc: 'Stroke-geometry check that flags hand-drawn regions (heuristic, uncalibrated)',
+    icon: <PenLine size={22} />,
   },
   field_extraction: {
     label: 'Field extraction',

@@ -82,6 +82,10 @@ class FieldValue(BaseModel):
     verification_status: VerificationStatus = VerificationStatus.PENDING
     source: Optional[SourceRef] = None
     warnings: list[str] = Field(default_factory=list)
+    # Region classification from the handwriting detector. The score is a
+    # geometric heuristic, not a calibrated model probability.
+    content_type: Optional[ContentType] = None
+    handwriting_score: Optional[float] = Field(default=None, ge=0, le=1)
 
     @property
     def is_present(self) -> bool:
@@ -95,6 +99,8 @@ class OcrLine(BaseModel):
     confidence: Optional[float] = None
     page: int = 1
     bbox: Optional[BBox] = None
+    content_type: Optional[ContentType] = None
+    handwriting_score: Optional[float] = Field(default=None, ge=0, le=1)
 
     def normalised(self) -> str:
         return " ".join(self.text.split())

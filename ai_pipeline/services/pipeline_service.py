@@ -12,6 +12,14 @@ import statistics
 from pathlib import Path
 from typing import Optional
 
+from ..classification.handwriting_detector import (
+    METHOD as HANDWRITING_METHOD,
+    THRESHOLD as HANDWRITING_THRESHOLD,
+    DetectorUnavailable,
+    combine_page_verdict,
+    detect_handwriting,
+    merge_page_signals,
+)
 from ..config import settings
 from ..database import repository as repo
 from ..extraction.field_extractor import (
@@ -28,7 +36,7 @@ from ..preprocessing.pdf_processor import (
     is_pdf,
     render_pdf_pages,
 )
-from ..schemas.common import OcrLine, to_jsonable
+from ..schemas.common import ContentType, OcrLine, ValidationStatus, to_jsonable
 from ..schemas.document import DocumentStatus, StageResult, StageStatus, utcnow_iso
 from ..validation.field_validator import FieldValidator
 from . import storage_service
@@ -38,6 +46,7 @@ STAGE_ORDER = [
     ("pdf_render", "Document ingestion and page rendering"),
     ("preprocess", "Image preprocessing and quality assessment"),
     ("ocr", "Printed-text OCR"),
+    ("handwriting_detection", "Handwriting region detection"),
     ("field_extraction", "Semantic field extraction"),
     ("validation", "Field validation"),
 ]
@@ -95,7 +104,14 @@ class PipelineService:
 
             lines = self._stage_ocr(document_id, processed_pages, stages, warnings)
 
-            # Persist pages once OCR lines (and therefore bbox references) exist.
+            self._stage_handwriting(processed_pages, lines, stages, warnings)
+            handwriting_details = stages["handwriting_detection"].details
+            handwriting_flagged = bool(
+                handwriting_details.get("pagesWithHandwriting")
+                or handwriting_details.get("mixedPages")
+            )
+
+            # Persist pages once OCR lines and their region types exist.
             repo.add_pages(
                 document_id,
                 [
@@ -112,7 +128,15 @@ class PipelineService:
             )
 
             fields, document_type = self._stage_extract(lines, document, stages, warnings)
-            status = self._stage_validate(document_id, fields, document_type, lines, stages, warnings)
+            status = self._stage_validate(
+                document_id,
+                fields,
+                document_type,
+                lines,
+                stages,
+                warnings,
+                handwriting_flagged=handwriting_flagged,
+            )
             self._persist_stages(document_id, stages, status, warnings)
         except Exception as exc:  # noqa: BLE001 - surfaced as a failed stage
             for stage in stages.values():
@@ -288,6 +312,113 @@ class PipelineService:
             )
         return all_lines
 
+    def _stage_handwriting(
+        self,
+        pages: list[dict],
+        lines: list[OcrLine],
+        stages: dict[str, StageResult],
+        warnings: list[str],
+    ) -> None:
+        """Flag handwritten regions from measured stroke geometry.
+
+        The score is an uncalibrated heuristic (see ``classification/
+        handwriting_detector.py``); the stage says so in its details and every
+        downstream record carries the warning ``handwriting_heuristic_uncalibrated``.
+        """
+        stage = self._begin(stages, "handwriting_detection")
+        page_reports: list[dict] = []
+        handwritten_lines = 0
+        printed_lines = 0
+        uncertain_lines = 0
+        pages_with_handwriting: list[int] = []
+        mixed_pages: list[int] = []
+
+        for page in pages:
+            page_lines = [line for line in lines if line.page == page["page_number"]]
+            try:
+                image = load_image(storage_service.resolve_path(page["image_path"]))
+            except PreprocessError as exc:
+                warnings.append(
+                    f"handwriting_detection_skipped_page_{page['page_number']}: {exc}"
+                )
+                continue
+
+            try:
+                page_signal = detect_handwriting(image)
+                line_signals = []
+                for line in page_lines:
+                    if line.bbox is None:
+                        continue
+                    signal = detect_handwriting(image, line.bbox)
+                    line.content_type = signal.content_type
+                    line.handwriting_score = signal.score
+                    line_signals.append(signal)
+                    if signal.content_type is ContentType.HANDWRITTEN:
+                        handwritten_lines += 1
+                    elif signal.content_type is ContentType.PRINTED:
+                        printed_lines += 1
+                    elif signal.score is not None:
+                        uncertain_lines += 1
+            except DetectorUnavailable as exc:
+                self._finish(stage, StageStatus.UNAVAILABLE, str(exc))
+                warnings.append("handwriting_detector_unavailable")
+                return
+
+            if line_signals:
+                verdict = combine_page_verdict(page_signal, merge_page_signals(line_signals))
+            else:
+                # Handwriting often yields no OCR line at all; trust the page measurement.
+                verdict = page_signal
+            page["content_type"] = verdict.content_type.value
+            page["ocr_lines"] = [to_jsonable(line) for line in page_lines]
+
+            if verdict.content_type is ContentType.HANDWRITTEN:
+                pages_with_handwriting.append(page["page_number"])
+            elif verdict.content_type is ContentType.MIXED:
+                mixed_pages.append(page["page_number"])
+
+            page_reports.append(
+                {
+                    "page": page["page_number"],
+                    **verdict.as_dict(),
+                    "pageSignal": page_signal.as_dict(),
+                    "lineCount": len(page_lines),
+                    "handwrittenLines": sum(
+                        1 for signal in line_signals
+                        if signal.content_type is ContentType.HANDWRITTEN
+                    ),
+                }
+            )
+
+        details = {
+            "method": HANDWRITING_METHOD,
+            "calibrated": False,
+            "threshold": HANDWRITING_THRESHOLD,
+            "notice": (
+                "Stroke-geometry heuristic, not a trained or calibrated classifier. "
+                "No labelled Telangana handwriting data exists to validate it."
+            ),
+            "pages": page_reports,
+            "pagesWithHandwriting": pages_with_handwriting,
+            "mixedPages": mixed_pages,
+            "handwrittenLines": handwritten_lines,
+            "printedLines": printed_lines,
+            "uncertainLines": uncertain_lines,
+        }
+
+        flagged = sorted(set(pages_with_handwriting + mixed_pages))
+        if flagged:
+            message = (
+                f"Handwriting-like regions on page(s) {', '.join(str(p) for p in flagged)} "
+                f"({handwritten_lines} line(s)); heuristic, uncalibrated"
+            )
+            warnings.append("handwriting_heuristic_uncalibrated")
+            warnings.append("handwriting_detected_pages_" + ",".join(str(page) for page in flagged))
+        else:
+            message = "No handwriting-like regions above the heuristic threshold"
+
+        self._finish(stage, StageStatus.COMPLETED, message, details)
+
     def _stage_extract(
         self, lines: list[OcrLine], document: dict, stages: dict[str, StageResult], warnings: list[str]
     ) -> tuple[dict, str]:
@@ -338,9 +469,24 @@ class PipelineService:
         lines: list[OcrLine],
         stages: dict[str, StageResult],
         warnings: list[str],
+        handwriting_flagged: bool = False,
     ) -> str:
         stage = self._begin(stages, "validation")
         outcome = self.validator.validate(fields, document_type)
+
+        if handwriting_flagged:
+            # A required value that was not machine-read on a page carrying
+            # handwritten regions is offered to the reviewer as a transcription
+            # task: the row exists, the value stays null until a human types it.
+            for field_value in outcome.fields:
+                if field_value.is_present:
+                    continue
+                for warning in ("handwriting_suspected", "requires_human_transcription"):
+                    if warning not in field_value.warnings:
+                        field_value.warnings.append(warning)
+                field_value.content_type = ContentType.HANDWRITTEN
+                field_value.validation_status = ValidationStatus.UNREADABLE
+
         field_dicts = [to_jsonable(field) for field in outcome.fields]
 
         summary = summary_from_fields(field_dicts)
@@ -368,7 +514,15 @@ class PipelineService:
 
         repo.replace_fields(document_id, field_dicts)
 
-        passed = bool(outcome.summary.get("passed")) and bool(lines)
+        passed = bool(outcome.summary.get("passed")) and bool(lines) and not handwriting_flagged
+        if handwriting_flagged:
+            # A detected handwritten region cannot be certified without a human
+            # transcription, so the document never auto-passes on rules alone.
+            note = "Handwritten regions detected; human transcription required before verification"
+            if note not in outcome.summary.setdefault("warnings", []):
+                outcome.summary["warnings"].append(note)
+            outcome.summary["handwritingReviewRequired"] = True
+        outcome.summary["passed"] = passed
         status = DocumentStatus.PROCESSED.value if passed else DocumentStatus.NEEDS_REVIEW.value
 
         repo.update_document(

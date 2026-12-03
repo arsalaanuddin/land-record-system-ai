@@ -10,6 +10,9 @@ psycopg2-binary>=2.9 ; platform_system != "Darwin"
 
 # --- Document handling / imaging ---
 PyMuPDF>=1.23
+# PaddleOCR/paddlex pin opencv-contrib-python==4.10.0.84, whose Linux wheel needs
+# libGL. On a headless Linux host without libGL, keep that dist-info and add
+# `opencv-contrib-python-headless==4.10.0.84` so the headless cv2 binaries load.
 opencv-python-headless>=4.9
 numpy>=1.26
 Pillow>=10.2

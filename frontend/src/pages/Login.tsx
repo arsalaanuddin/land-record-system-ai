@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api, UserRole } from '../services/api';
-import { ShieldCheck, User, Award, Briefcase, ChevronRight } from 'lucide-react';
+import { ShieldCheck, User, Award, Briefcase, ChevronRight, AlertCircle } from 'lucide-react';
 import './Login.css';
 
 const ROLES: { id: UserRole; title: string; desc: string; defaultUser: string }[] = [
@@ -11,10 +11,26 @@ const ROLES: { id: UserRole; title: string; desc: string; defaultUser: string }[
   { id: 'admin', title: 'System Administrator', desc: 'System integrations, APIs & audit compliance', defaultUser: 'SYSTEM_ADMIN' },
 ];
 
+// A failed fetch surfaces as a bare "Failed to fetch", which looks like a dead
+// button. Turn it into an instruction the operator can act on.
+const describeLoginError = (err: unknown): string => {
+  const raw = err instanceof Error ? err.message : String(err);
+  const unreachable =
+    raw === 'Failed to fetch' ||
+    raw.includes('NetworkError') ||
+    raw.includes('ERR_CONNECTION_REFUSED') ||
+    raw.includes('ECONNREFUSED');
+  if (unreachable) {
+    return 'Cannot reach the API server, so no session can be opened. Start the backend (python -m uvicorn ai_pipeline.app:app --host 127.0.0.1 --port 8000) and confirm /api/health answers, then try again.';
+  }
+  return `Session could not be opened: ${raw}`;
+};
+
 export const Login: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [selectedRole, setSelectedRole] = useState<UserRole>('verifier');
   const [username, setUsername] = useState('OFFICER_SHARMA');
+  const [error, setError] = useState<string | null>(null);
   const navigate = useNavigate();
 
   const handleRoleSelect = (role: UserRole, defaultUser: string) => {
@@ -25,6 +41,7 @@ export const Login: React.FC = () => {
   const handleLogin = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setLoading(true);
+    setError(null);
 
     try {
       const session = await api.login(username, selectedRole);
@@ -35,8 +52,9 @@ export const Login: React.FC = () => {
       localStorage.setItem('designation', session.designation);
       localStorage.setItem('department', session.department);
       navigate('/dashboard');
-    } catch (error) {
-      console.error('Login error:', error);
+    } catch (err) {
+      console.error('Login error:', err);
+      setError(describeLoginError(err));
     } finally {
       setLoading(false);
     }
@@ -98,6 +116,17 @@ export const Login: React.FC = () => {
               sets which panels the local UI shows.
             </span>
           </div>
+
+          {error && (
+            <div
+              className="role-auth-banner"
+              role="alert"
+              style={{ borderColor: 'rgba(239, 68, 68, 0.45)', color: '#b91c1c' }}
+            >
+              <AlertCircle size={16} />
+              <span>{error}</span>
+            </div>
+          )}
 
           <div className="role-auth-banner">
             <Briefcase size={16} />

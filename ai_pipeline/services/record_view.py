@@ -58,10 +58,52 @@ def _bbox_dict(bbox: Optional[dict]) -> Optional[dict]:
     }
 
 
+def _handwriting_block(document: dict, fields: list[dict]) -> dict:
+    """Region-classification evidence recorded by the handwriting stage.
+
+    ``calibrated`` is always false while the detector is a geometric heuristic;
+    the notice repeats that so no consumer can read the flag as accuracy.
+    """
+    stage = next(
+        (s for s in document.get("stages", []) if s.get("name") == "handwriting_detection"),
+        None,
+    )
+    details = (stage or {}).get("details") or {}
+    flagged = [f for f in fields if f.get("content_type") == "handwritten"]
+    return {
+        "detected": bool(
+            details.get("pagesWithHandwriting")
+            or details.get("mixedPages")
+            or details.get("handwrittenLines")
+        ),
+        "stageStatus": (stage or {}).get("status"),
+        "method": details.get("method"),
+        "calibrated": bool(details.get("calibrated", False)),
+        "threshold": details.get("threshold"),
+        "notice": details.get("notice"),
+        "pagesWithHandwriting": details.get("pagesWithHandwriting", []),
+        "mixedPages": details.get("mixedPages", []),
+        "handwrittenLines": details.get("handwrittenLines", 0),
+        "printedLines": details.get("printedLines", 0),
+        "fieldsRequiringTranscription": [f.get("field") for f in flagged],
+        "pages": [
+            {
+                "pageNumber": page.get("page"),
+                "contentType": page.get("contentType"),
+                "handwritingScore": page.get("score"),
+                "lineCount": page.get("lineCount"),
+                "handwrittenLines": page.get("handwrittenLines"),
+            }
+            for page in details.get("pages", [])
+        ],
+    }
+
+
 def field_to_view(field: dict) -> dict:
     ocr = field.get("ocr_confidence")
     source = field.get("source") or {}
     bbox = source.get("bbox")
+    warnings = field.get("warnings", [])
     return {
         # spec contract
         "field": field.get("field"),
@@ -73,7 +115,10 @@ def field_to_view(field: dict) -> dict:
         "verification_status": field.get("verification_status", "pending"),
         "extraction_method": field.get("extraction_method", "none"),
         "source": {"page": source.get("page", 1), "bbox": _bbox_dict(bbox)},
-        "warnings": field.get("warnings", []),
+        "warnings": warnings,
+        "content_type": field.get("content_type"),
+        "handwriting_score": field.get("handwriting_score"),
+        "requires_transcription": "requires_human_transcription" in warnings,
         # UI conveniences (derived, nullable)
         "key": field.get("field"),
         "label": field.get("label") or field.get("field"),
@@ -144,4 +189,5 @@ def to_record_view(document: dict, fields: list[dict]) -> dict:
             for stage in document.get("stages", [])
         ],
         "warnings": document.get("warnings", []),
+        "handwriting": _handwriting_block(document, fields),
     }
