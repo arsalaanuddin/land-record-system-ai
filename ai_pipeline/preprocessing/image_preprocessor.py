@@ -81,7 +81,8 @@ def estimate_skew_angle(gray: np.ndarray) -> float:
         return 0.0
 
     angles: list[float] = []
-    for x1, y1, x2, y2 in lines[:, 0]:
+    # OpenCV returns (N, 1, 4) on 4.x and (N, 4) on 5.x; reshape handles both.
+    for x1, y1, x2, y2 in np.asarray(lines).reshape(-1, 4):
         if x2 == x1:
             continue
         angle = np.degrees(np.arctan2(float(y2 - y1), float(x2 - x1)))

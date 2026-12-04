@@ -36,6 +36,28 @@ def test_typed_value_clears_the_transcription_flag() -> None:
     ]
 
 
+def test_typed_value_drops_the_stale_missing_required_warning() -> None:
+    field = {
+        "field": "area",
+        "label": "Total Land Extent / Area",
+        "value": None,
+        "validation_status": "missing",
+        "verification_status": "pending",
+        "extraction_method": "rules",
+        "warnings": ["required_field_missing"],
+    }
+
+    apply_corrections([field], {"area": "4.33"})
+
+    assert field["value"] == "4.33"
+    assert "required_field_missing" not in field["warnings"]
+    # Not handwriting, so it is a correction, not a transcription.
+    assert HUMAN_TRANSCRIBED not in field["warnings"]
+    assert "human_corrected" in field["warnings"]
+    assert field["validation_status"] == "valid"
+    assert field["extraction_method"] == "manual"
+
+
 def test_blank_value_keeps_the_transcription_flag() -> None:
     field = _handwritten_field()
 

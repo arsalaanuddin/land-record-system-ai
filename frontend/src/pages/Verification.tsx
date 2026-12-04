@@ -330,7 +330,7 @@ export function VerificationStudio() {
                 disabled={submitting || missingRequired.length > 0}
                 title={missingRequired.length > 0 ? `Fill required field(s): ${missingRequiredLabels.join(', ')}` : 'Certify this record'}
                 className="btn btn-primary"
-                style={{ background: 'var(--success-color)', borderColor: 'var(--success-color)', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '0.5rem', opacity: missingRequired.length > 0 ? 0.5 : 1, cursor: missingRequired.length > 0 ? 'not-allowed' : 'pointer' }}
+                style={{ background: 'var(--success-color)', borderColor: 'var(--success-color)', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '0.5rem' }}
               >
                 <CheckCircle2 size={16} /> Approve &amp; Certify
               </button>

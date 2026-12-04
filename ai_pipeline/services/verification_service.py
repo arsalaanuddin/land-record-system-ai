@@ -3,9 +3,10 @@
 Two rules live here so they can be tested without an HTTP client:
 
 * An officer-typed value replaces the handwriting placeholder. The
-  ``requires_human_transcription`` warning is dropped and ``human_transcribed``
-  is recorded, so the review screen stops asking for a transcription that has
-  already happened. A blank value changes nothing.
+  ``requires_human_transcription`` and ``required_field_missing`` warnings are
+  dropped and ``human_transcribed`` is recorded, so the review screen stops
+  asking for a transcription that has already happened and stops flagging a
+  field the officer has since filled. A blank value changes nothing.
 * Certification is refused while a required field is still empty.
 
 Nothing here invents a value: the officer's own text is stored, and the OCR
@@ -18,6 +19,10 @@ from typing import Mapping, Optional
 
 #: Flags that mean "a human still has to type this".
 TRANSCRIPTION_WARNINGS = ("requires_human_transcription", "handwriting_suspected")
+#: Set by validation while a required field is empty; stale once one is typed.
+MISSING_REQUIRED = "required_field_missing"
+#: All of these describe an empty value, so they go away when a value arrives.
+STALE_MISSING_WARNINGS = (*TRANSCRIPTION_WARNINGS, MISSING_REQUIRED)
 #: Recorded once a human supplied the value.
 HUMAN_TRANSCRIBED = "human_transcribed"
 #: Recorded when a human changes any stored value.
@@ -68,10 +73,11 @@ def apply_corrections(
             continue
 
         warnings = list(field.get("warnings") or [])
-        if any(flag in warnings for flag in TRANSCRIPTION_WARNINGS):
-            field["warnings"] = [w for w in warnings if w not in TRANSCRIPTION_WARNINGS]
-            if HUMAN_TRANSCRIBED not in field["warnings"]:
-                field["warnings"].append(HUMAN_TRANSCRIBED)
+        if any(flag in warnings for flag in STALE_MISSING_WARNINGS):
+            field["warnings"] = [w for w in warnings if w not in STALE_MISSING_WARNINGS]
+            if any(flag in warnings for flag in TRANSCRIPTION_WARNINGS):
+                if HUMAN_TRANSCRIBED not in field["warnings"]:
+                    field["warnings"].append(HUMAN_TRANSCRIBED)
             # The value came from a person, not from the rules engine.
             field["extraction_method"] = "manual"
             if field.get("validation_status") in ("unreadable", "missing"):
