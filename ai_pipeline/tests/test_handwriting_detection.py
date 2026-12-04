@@ -191,3 +191,52 @@ def test_real_printed_fixture_is_not_flagged() -> None:
     if signal.score is None:
         pytest.skip("fixture had too little ink to measure")
     assert signal.content_type is not ContentType.HANDWRITTEN, signal.as_dict()
+
+
+def test_pipeline_offers_handwritten_ocr_text_as_review_candidates(tmp_path, monkeypatch) -> None:
+    """Raw OCR of a handwritten line is exposed as unverified text, never a value."""
+    from ai_pipeline.preprocessing.image_preprocessor import save_image
+    from ai_pipeline.schemas.common import BBox
+    from ai_pipeline.schemas.document import StageResult
+    from ai_pipeline.services import pipeline_service as pipeline_module
+    from ai_pipeline.services.pipeline_service import PipelineService
+    from ai_pipeline.services.record_view import to_record_view
+
+    path = tmp_path / "page.png"
+    save_image(path, _handwritten_page())
+    monkeypatch.setattr(
+        pipeline_module.storage_service, "resolve_path", lambda value: Path(value)
+    )
+
+    service = PipelineService()
+    stages = {name: StageResult(name=name) for name, _ in pipeline_module.STAGE_ORDER}
+    page = {
+        "page_number": 1,
+        "image_path": str(path),
+        "width": 640,
+        "height": 320,
+        "quality": {},
+        "ocr_lines": [],
+    }
+    lines = [
+        OcrLine(
+            text="706 299B 4.33",
+            confidence=0.41,
+            page=1,
+            bbox=BBox(x=0, y=0, width=640, height=320),
+        )
+    ]
+
+    service._stage_handwriting([page], lines, stages, [])
+
+    details = stages["handwriting_detection"].details
+    assert details["calibrated"] is False
+    assert [candidate["text"] for candidate in details["candidates"]] == ["706 299B 4.33"]
+
+    document = {
+        "id": "LRD-1",
+        "status": "needs_review",
+        "stages": [{"name": "handwriting_detection", "details": details}],
+    }
+    view = to_record_view(document, [])
+    assert view["handwriting"]["candidates"][0]["text"] == "706 299B 4.33"

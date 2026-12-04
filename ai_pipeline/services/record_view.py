@@ -86,6 +86,9 @@ def _handwriting_block(document: dict, fields: list[dict]) -> dict:
         "handwrittenLines": details.get("handwrittenLines", 0),
         "printedLines": details.get("printedLines", 0),
         "fieldsRequiringTranscription": [f.get("field") for f in flagged],
+        # Raw OCR readings of handwriting-flagged lines. Unverified text a human
+        # may adopt; never a field value on its own.
+        "candidates": details.get("candidates", []),
         "pages": [
             {
                 "pageNumber": page.get("page"),
@@ -128,7 +131,9 @@ def field_to_view(field: dict) -> dict:
     }
 
 
-def to_record_view(document: dict, fields: list[dict]) -> dict:
+def to_record_view(
+    document: dict, fields: list[dict], required_fields: Optional[list[str]] = None
+) -> dict:
     summary = document.get("summary") or {}
     validation = document.get("validation") or {}
     overall = document.get("overall_confidence")
@@ -170,6 +175,7 @@ def to_record_view(document: dict, fields: list[dict]) -> dict:
         "stampDutyStatus": None,
         "coordinates": [],
         "fields": [field_to_view(field) for field in fields],
+        "requiredFields": list(required_fields or []),
         "validation": {
             "passed": validation.get("passed", False),
             "errors": validation.get("errors", []),

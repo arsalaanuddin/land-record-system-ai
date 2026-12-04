@@ -91,6 +91,8 @@ export interface LandRecord {
   stampDutyStatus: string | null;
   coordinates: [number, number][];
   fields: RecordField[];
+  // Field names that must hold a value before the record can be certified.
+  requiredFields: string[];
   validation: ValidationSummary;
   stages: StageView[];
   warnings: string[];
@@ -109,6 +111,14 @@ export interface HandwritingSummary {
   handwrittenLines: number;
   printedLines: number;
   fieldsRequiringTranscription: string[];
+  // Raw OCR readings of handwritten lines: unverified text, never a value.
+  candidates: {
+    page: number | null;
+    text: string;
+    ocrConfidence: number | null;
+    bbox: BoundingBox | null;
+    handwritingScore: number | null;
+  }[];
   pages: {
     pageNumber: number | null;
     contentType: string | null;

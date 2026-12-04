@@ -12,11 +12,13 @@ from pydantic import BaseModel, Field
 
 from ..config import settings
 from ..database import repository as repo
+from ..extraction.telangana_fields import load_state_config
 from ..schemas.common import VerificationStatus, to_jsonable
 from ..schemas.document import DocumentStatus, utcnow_iso
 from ..services import storage_service
 from ..services.pipeline_service import run_pipeline
 from ..services.record_view import summary_from_fields, to_record_view
+from ..services.verification_service import apply_corrections, missing_required_fields
 
 router = APIRouter(prefix="/api/documents", tags=["documents"])
 
@@ -34,6 +36,14 @@ def _load_or_404(document_id: str) -> dict:
     if document is None:
         raise HTTPException(status_code=404, detail=f"Document {document_id} not found")
     return document
+
+
+def _required(document: dict) -> tuple[list[str], dict[str, str]]:
+    """Required field names and their UI labels for this document's type."""
+    config = load_state_config(settings.state_config_dir)
+    names = config.required_fields((document.get("document_type") or "other"))
+    labels = {name: config.fields[name].ui_label for name in names if name in config.fields}
+    return names, labels
 
 
 @router.post("/upload", status_code=202)
@@ -114,14 +124,21 @@ async def list_documents(
     limit: int = 200,
 ) -> list[dict]:
     documents = repo.list_documents(limit=min(max(limit, 1), 500), status=status, document_type=document_type)
-    return [to_record_view(document, repo.get_fields(document["id"])) for document in documents]
+    return [
+        to_record_view(
+            document,
+            repo.get_fields(document["id"]),
+            required_fields=_required(document)[0],
+        )
+        for document in documents
+    ]
 
 
 @router.get("/{document_id}")
 async def get_document(document_id: str) -> dict:
     document = _load_or_404(document_id)
     fields = repo.get_fields(document_id)
-    return to_record_view(document, fields)
+    return to_record_view(document, fields, required_fields=_required(document)[0])
 
 
 @router.get("/{document_id}/status")
@@ -171,23 +188,26 @@ async def submit_verification(
 ) -> dict:
     document = _load_or_404(document_id)
     stored_fields = repo.get_fields(document_id)
-    by_name = {field.get("field"): field for field in stored_fields}
     ip_address = request.client.host if request.client else None
 
-    corrections: list[dict] = []
-    for field_name, new_value in payload.updated_fields.items():
-        field = by_name.get(field_name)
-        if field is None:
-            continue
-        old_value = field.get("value")
-        if old_value == new_value:
-            continue
-        field["value"] = new_value
-        field["verification_status"] = VerificationStatus.APPROVED.value
-        field["validation_status"] = "valid" if new_value else "missing"
-        field["warnings"] = [*field.get("warnings", []), "human_corrected"]
-        corrections.append(
-            {"field": field_name, "old": old_value, "new": new_value, "label": field.get("label")}
+    # Officer-typed values replace handwriting placeholders in memory first, so
+    # the certification gate sees exactly what the officer submitted.
+    corrections = apply_corrections(stored_fields, payload.updated_fields)
+
+    required, required_labels = _required(document)
+    missing = (
+        missing_required_fields(stored_fields, required, required_labels)
+        if payload.action == "approve"
+        else []
+    )
+    if missing:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": "Cannot certify a record whose required fields are still empty",
+                "missingFields": missing,
+                "requiredFields": required,
+            },
         )
 
     verification_status = (

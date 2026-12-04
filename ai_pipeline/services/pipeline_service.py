@@ -332,6 +332,10 @@ class PipelineService:
         uncertain_lines = 0
         pages_with_handwriting: list[int] = []
         mixed_pages: list[int] = []
+        # The OCR engine's own reading of each handwriting-flagged line. It is
+        # unverified text, offered to the reviewer as a starting point and never
+        # promoted to a field value automatically.
+        candidates: list[dict] = []
 
         for page in pages:
             page_lines = [line for line in lines if line.page == page["page_number"]]
@@ -355,6 +359,18 @@ class PipelineService:
                     line_signals.append(signal)
                     if signal.content_type is ContentType.HANDWRITTEN:
                         handwritten_lines += 1
+                        if line.text.strip():
+                            candidates.append(
+                                {
+                                    "page": line.page,
+                                    "text": line.text.strip(),
+                                    "ocrConfidence": line.confidence,
+                                    "bbox": None if line.bbox is None else line.bbox.model_dump(),
+                                    "handwritingScore": (
+                                        None if signal.score is None else round(signal.score, 4)
+                                    ),
+                                }
+                            )
                     elif signal.content_type is ContentType.PRINTED:
                         printed_lines += 1
                     elif signal.score is not None:
@@ -404,6 +420,7 @@ class PipelineService:
             "handwrittenLines": handwritten_lines,
             "printedLines": printed_lines,
             "uncertainLines": uncertain_lines,
+            "candidates": candidates[:200],
         }
 
         flagged = sorted(set(pages_with_handwriting + mixed_pages))

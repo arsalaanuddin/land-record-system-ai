@@ -17,6 +17,9 @@ export function VerificationStudio() {
   const [remarks, setRemarks] = useState<string>('');
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  // Last field the officer focused; machine-read candidates are inserted there.
+  const [activeField, setActiveField] = useState<string | null>(null);
 
   useEffect(() => {
     async function fetchRecordDetails() {
@@ -66,7 +69,19 @@ export function VerificationStudio() {
       }, 1500);
     } catch (err: unknown) {
       console.error('Verification submission failed:', err);
-      setError((err as Error).message || 'Failed to submit verification review.');
+      let message = (err as Error).message || 'Failed to submit verification review.';
+      try {
+        const body = JSON.parse(message.replace(/^API \d+ on \S+: /, ''));
+        const detail = body?.detail;
+        if (detail?.missingFields?.length) {
+          message = `${detail.message}: ${detail.missingFields.join(', ')}`;
+        } else if (detail?.message) {
+          message = detail.message;
+        }
+      } catch {
+        // Non-JSON error body: show it as received.
+      }
+      setActionError(message);
     } finally {
       setSubmitting(false);
     }
@@ -88,6 +103,14 @@ export function VerificationStudio() {
       </div>
     );
   }
+
+  const missingRequired = (record.requiredFields ?? []).filter(
+    (key) => (updatedFields[key] ?? '').trim() === '',
+  );
+  const missingRequiredLabels = missingRequired.map(
+    (key) => record.fields?.find((field) => field.key === key)?.label ?? key,
+  );
+  const candidates = record.handwriting?.candidates ?? [];
 
   return (
     <div className="page-container animate-fade-in" style={{ paddingBottom: '3rem' }}>
@@ -132,6 +155,52 @@ export function VerificationStudio() {
         </div>
       )}
 
+      {candidates.length > 0 && (
+        <div className="card" style={{ marginBottom: '1.5rem' }}>
+          <h3 style={{ fontSize: '1.05rem', marginBottom: '0.5rem' }}>
+            Machine reading of handwritten regions ({candidates.length})
+          </h3>
+          <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.75rem' }}>
+            Raw OCR output for lines the detector flagged as handwritten. It is unverified text, not a
+            field value: click a token to place it in the field you last clicked into, then check it
+            against the page.
+          </p>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+            {candidates.map((candidate, index) => (
+              <button
+                key={`${candidate.page}-${index}`}
+                type="button"
+                onClick={() => {
+                  if (!activeField) {
+                    setActionError('Click into a field first, then click the machine reading to place it.');
+                    return;
+                  }
+                  handleFieldChange(activeField, candidate.text);
+                  setActionError(null);
+                }}
+                title={`Page ${candidate.page ?? '—'} · OCR confidence ${
+                  candidate.ocrConfidence === null ? 'not reported' : `${Math.round(candidate.ocrConfidence * 100)}%`
+                } · handwriting score ${candidate.handwritingScore ?? '—'}`}
+                style={{
+                  padding: '0.35rem 0.6rem',
+                  fontSize: '0.78rem',
+                  borderRadius: 'var(--radius-sm)',
+                  border: '1px solid var(--border-color)',
+                  background: 'var(--bg-main)',
+                  color: 'var(--text-muted)',
+                  cursor: 'pointer',
+                  maxWidth: '100%',
+                  textAlign: 'left',
+                }}
+              >
+                <span style={{ opacity: 0.65, marginRight: '0.35rem' }}>p{candidate.page}</span>
+                {candidate.text}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Top Summary Banner */}
       <div className="card" style={{ marginBottom: '1.5rem', display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '1rem', background: 'var(--bg-main)' }}>
         <div>
@@ -168,9 +237,15 @@ export function VerificationStudio() {
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.35rem' }}>
                   <span style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-muted)' }}>
                     {field.label} <span className="badge badge-secondary" style={{ fontSize: '0.65rem' }}>{field.category}</span>
-                    {field.requires_transcription && (
-                      <span className="badge badge-warning" style={{ fontSize: '0.65rem', marginLeft: '0.35rem' }}>
-                        handwritten · needs transcription
+                    {field.requires_transcription &&
+                      (updatedFields[field.key] ?? '').trim() === '' && (
+                        <span className="badge badge-warning" style={{ fontSize: '0.65rem', marginLeft: '0.35rem' }}>
+                          handwritten · needs transcription
+                        </span>
+                      )}
+                    {field.warnings?.includes('human_transcribed') && (
+                      <span className="badge badge-success" style={{ fontSize: '0.65rem', marginLeft: '0.35rem' }}>
+                        human transcription
                       </span>
                     )}
                   </span>
@@ -182,6 +257,7 @@ export function VerificationStudio() {
                   type="text"
                   value={updatedFields[field.key] !== undefined ? updatedFields[field.key] : (field.value ?? '')}
                   onChange={(e) => handleFieldChange(field.key, e.target.value)}
+                  onFocus={() => setActiveField(field.key)}
                   className="input-field"
                   style={{ width: '100%', padding: '0.5rem', fontSize: '0.9rem' }}
                 />
@@ -238,10 +314,21 @@ export function VerificationStudio() {
               />
             </div>
 
+            {missingRequired.length > 0 && (
+              <div style={{ fontSize: '0.78rem', color: 'var(--warning-color)' }}>
+                Certification blocked: {missingRequiredLabels.join(', ')} still empty.
+              </div>
+            )}
+
+            {actionError && (
+              <div style={{ fontSize: '0.78rem', color: 'var(--error-color)' }}>{actionError}</div>
+            )}
+
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
               <button 
                 onClick={() => handleVerificationAction('approve')} 
-                disabled={submitting}
+                disabled={submitting || missingRequired.length > 0}
+                title={missingRequired.length > 0 ? `Fill required field(s): ${missingRequiredLabels.join(', ')}` : 'Certify this record'}
                 className="btn btn-primary"
                 style={{ background: 'var(--success-color)', borderColor: 'var(--success-color)', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '0.5rem' }}
               >
